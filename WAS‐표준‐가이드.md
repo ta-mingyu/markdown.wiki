@@ -1,4 +1,4 @@
-# WAS Server 표준 설정 가이드라인 V3.3
+# WAS Server 표준 설정 가이드라인 V1
 
 > **설계 기준**: 컨설팅사 권장 3-Tier Capacity Rule (Web Server -> WAS -> DB)
 > **원천**: `source/apache-tuning-guide.md` (Apache 튜닝 가이드 V3.1), `harness/vendor-research.md`
