@@ -23,7 +23,7 @@ MRW (MaxRequestWorkers)          maxThreads                maxPoolSize
 | **WAS** | maxThreads | **CPU 코어 수** 기반 | 동적 요청 처리 스레드 (정적/KeepAlive 제외한 실제 워커) |
 | **DB** | maxPoolSize | **DB 서버 CPU 코어 수 + 공유 분할** 기반 | DB 연결 풀 (WAS 자원과 독립 산정) |
 
-> **V3.3 변경 사항**: 기존 1/4 비율을 "Web -> WAS -> DB 모든 파라미터에 선형 적용"하는 것은
+> **V1 특이 사항**: 기존 1/4 비율을 "Web -> WAS -> DB 모든 파라미터에 선형 적용"하는 것은
 > **치명적 설계 오류(Anti-Pattern)**로 판명되었다. (상세 분석은 Section 3 참조)
 > 각 계층은 자원의 비용 구조가 근본적으로 다르므로, 독립적인 산정 기준을 적용한다.
 
