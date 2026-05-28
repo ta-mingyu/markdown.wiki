@@ -2,8 +2,6 @@
 
 > **설계 기준**: 컨설팅사 권장 3-Tier Capacity Rule (Web Server -> WAS -> DB)
 
-> **원천**: `source/apache-tuning-guide.md` (Apache 튜닝 가이드 V3.1), `harness/vendor-research.md`
-
 > **대상**: Apache Tomcat 9.x, Spring Boot 내장 Tomcat, IBM WebSphere Liberty 23.x
 
 > **가정**: 4 Core CPU / 4~32GB RAM (Apache 가이드와 동일 기준)
