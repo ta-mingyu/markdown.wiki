@@ -1,6 +1,6 @@
 # WAS Server 표준 설정 가이드라인 V1
 
-> **설계 기준**: 컨설팅사 권장 3-Tier Capacity Rule (Web Server -> WAS -> DB)
+> **설계 기준**: 데이타뱅크 권장 3-Tier Capacity Rule (Web Server -> WAS -> DB)
 
 > **대상**: Apache Tomcat 9.x, Spring Boot 내장 Tomcat, IBM WebSphere Liberty 23.x
 
