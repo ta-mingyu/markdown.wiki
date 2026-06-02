@@ -43,9 +43,9 @@ G1 GC 전환: 이 단계부터는 리전 크기가 최소 4MB 이상으로 확�
 
 ### 3.1 Web Server (Apache) -> WAS (Tomcat/Liberty)
 * **Apache keepAliveTimeout**: `3s`
-* **WAS keepAliveTimeout**: `15s` (Spring Boot / 독립형 Tomcat)
+* **WAS keepAliveTimeout**: `10s` (Spring Boot / 독립형 Tomcat)
   * *주의*: Apache 리버스 프록시 환경에서는 `ProxyPass ttl`이 KeepAliveTimeout보다 유휴 커넥션을 먼저 관리하므로, Apache ProxyPass ttl값을 5초로 설정하는것을 권장(default 60).
-  WAS의 keepAliveTimeout은 내부 표준 프로퍼티 규격(`15s`)에 맞춰 벤더 최적화 값을 유지합니다.
+  WAS의 keepAliveTimeout은 내부 표준 프로퍼티 규격(`10s`)에 맞춰 벤더 최적화 값을 유지합니다.
 
 ### 3.2 WAS (HikariCP) -> DB (PostgreSQL)
 * **HikariCP maxLifetime**: `1,740,000ms (29분)` (DB wait_timeout보다 반드시 1분 이상 짧게 설정)
@@ -66,7 +66,7 @@ G1 GC 전환: 이 단계부터는 리전 크기가 최소 4MB 이상으로 확�
            acceptCount="100"
            maxConnections="8192"
            connectionTimeout="20000"
-           keepAliveTimeout="15000"
+           keepAliveTimeout="10000"
            maxKeepAliveRequests="100"
            enableLookups="false"
            compression="on"
@@ -94,7 +94,7 @@ server:
     max-connections: 8192
     accept-count: 100
     connection-timeout: 20s
-    keep-alive-timeout: 15s
+    keep-alive-timeout: 10s
     max-keep-alive-requests: 100
 ```
 `JVM 실행 옵션 (8GB 호스트 / 인스턴스당 Heap 2.5GB 기준)`
@@ -110,7 +110,7 @@ JAVA_OPTS="-Xms2560m -Xmx2560m \
 `server.xml`
 ```xml
 <httpEndpoint id="defaultHttpEndpoint" host="*" httpPort="9080" httpsPort="9443">
-  <httpOptions keepAliveTimeout="15s" />
+  <httpOptions keepAliveTimeout="10s" />
 </httpEndpoint>
 
 <executor id="defaultExecutor" coreThreads="8" maxThreads="200" />
