@@ -1,4 +1,4 @@
-# WAS 서버 표준 설정 가이드라인 V2
+# WAS 서버 표준 설정 가이드라인 V3
 
 ## 1. 계층별 핵심 파라미터 산정 가이드
 
@@ -21,13 +21,13 @@
 | **4 GB** | 1 | **2,048m** | **Parallel GC** (`-XX:+UseParallelGC`) | 20 |
 | **8 GB** | 2 | **2,560m** | **Parallel GC** (`-XX:+UseParallelGC`) | 20 ~ 30 |
 | **16 GB** | 3 | **3,584m** | **Parallel GC** (`-XX:+UseParallelGC`) | 20 ~ 30 |
-| **32 GB** | 4 | **5,120m** | **Parallel GC** (`-XX:+UseParallelGC`) 혹은 **G1 GC** (`-XX:+UseG1GC`)  | 30 |
+| **32 GB** | 4 | **5,120m** | **G1 GC** (`-XX:+UseG1GC`) | 30 |
 
 * **Metaspace 설정 (공통)**: Min `256m` / Max `512m` 고정 (역전 현상 및 입력 오류 방지)
 * **Heap 분할 공식**: `floor(호스트_RAM * 0.625) / 인스턴스_수` (단, 4GB 단일 호스트는 OS 가용량 확보를 위해 50%인 2,048m 보수적 할당)
 
 ### GC Guide
-`호스트 4GB / 8GB / 16GB 환경 (인스턴스당 힙 2GB ~ 3.5GB)`
+`호스트 4GB / 8GB / 16GB 환경 (인스턴스당 힙 2GB ~ 2.5GB)`
 
 Parallel GC 권장: 불필요한 메타데이터 낭비를 막고, 거대 객체 이슈를 회피하며, 제한된 CPU/메모리 자원 내에서 최고의 처리량(TPS)을 뽑아내기 위함.
 
@@ -43,15 +43,17 @@ G1 GC 전환: 이 단계부터는 리전 크기가 최소 4MB 이상으로 확�
 
 ### 3.1 Web Server (Apache) -> WAS (Tomcat/Liberty)
 * **Apache keepAliveTimeout**: `3s`
-* **WAS keepAliveTimeout**: `10s` (Spring Boot / 독립형 Tomcat)
-  * *주의*: Apache 리버스 프록시 환경에서는 `ProxyPass ttl`이 KeepAliveTimeout보다 유휴 커넥션을 먼저 관리하므로, Apache ProxyPass ttl값을 5초로 설정하는것을 권장(default 60).
-  WAS의 keepAliveTimeout은 내부 표준 프로퍼티 규격(`10s`)에 맞춰 벤더 최적화 값을 유지합니다.
+* **WAS keepAliveTimeout**: `15s` (Spring Boot / 독립형 Tomcat)
+  * *주의*: Apache 리버스 프록시 환경에서는 `ProxyPass ttl`이 KeepAliveTimeout보다 유휴 커넥션을 먼저 관리하므로, Apache ProxyPass ttl값을 10초로 설정하는것을 권장(default 60).
+  WAS의 keepAliveTimeout은 내부 표준 프로퍼티 규격(`15s`)에 맞춰 벤더 최적화 값을 유지합니다.
 
 ### 3.2 WAS (HikariCP) -> DB (PostgreSQL)
-* **HikariCP maxLifetime**: `1,740,000ms (29분)` (DB wait_timeout보다 반드시 1분 이상 짧게 설정)
+* **HikariCP maxLifetime**: `1,740,000ms (29분)` (PG idle_session_timeout보다 반드시 1분 이상 짧게 설정)
 * **HikariCP connectionTimeout**: `30,000ms (30초)` (풀 획득 대기 시간)
 * **HikariCP minimumIdle**: `= maxPoolSize` (Fixed-size pool 유지, 풀 축소/확장 오버헤드 제거)
-* **DB wait_timeout**: `1,800,000ms (30분)` (DB 서버 설정값)
+* **HikariCP keepaliveTime**: `240,000ms (4분)`
+  * 주의: WAS와 DB 사이에 방화벽(Firewall)이 존재하는 경우, 방화벽의 세션 유휴 타임아웃(Idle Timeout)에 의해 커넥션이 무단 차단되는 것을 방지하기 위해 keepaliveTime을 방화벽 타임아웃보다 짧은 주기(표준 4분)로 반드시 명시해야 합니다. (JDBC 4이상을 지원하므로 별도의 connectionTestQuery 지정을 지양하고 드라이버 자체 isValid() 메커니즘 활용 권장)
+* **PG idle_session_timeout**: `1,800,000ms (30분)` (DB 서버 설정값)
 
 ---
 
@@ -66,7 +68,7 @@ G1 GC 전환: 이 단계부터는 리전 크기가 최소 4MB 이상으로 확�
            acceptCount="100"
            maxConnections="8192"
            connectionTimeout="20000"
-           keepAliveTimeout="10000"
+           keepAliveTimeout="15000"
            maxKeepAliveRequests="100"
            enableLookups="false"
            compression="on"
@@ -94,7 +96,7 @@ server:
     max-connections: 8192
     accept-count: 100
     connection-timeout: 20s
-    keep-alive-timeout: 10s
+    keep-alive-timeout: 15s
     max-keep-alive-requests: 100
 ```
 `JVM 실행 옵션 (8GB 호스트 / 인스턴스당 Heap 2.5GB 기준)`
@@ -110,7 +112,7 @@ JAVA_OPTS="-Xms2560m -Xmx2560m \
 `server.xml`
 ```xml
 <httpEndpoint id="defaultHttpEndpoint" host="*" httpPort="9080" httpsPort="9443">
-  <httpOptions keepAliveTimeout="10s" />
+  <httpOptions keepAliveTimeout="15s" />
 </httpEndpoint>
 
 <executor id="defaultExecutor" coreThreads="8" maxThreads="200" />
@@ -119,10 +121,21 @@ JAVA_OPTS="-Xms2560m -Xmx2560m \
                    maxPoolSize="15"
                    minPoolSize="15"
                    connectionTimeout="30s"
-                   maxIdleTime="1800s"
-                   reapTime="300s"
+                   maxIdleTime="900s"
+                   agedTimeout="1740s"
+                   reapTime="60s"
                    purgePolicy="FailingConnectionOnly" />
 ```
+
+> **사내 방화벽 임계치(TCP 30분/1800초) 검증 결과 반영**
+>
+> 기존 `maxIdleTime="1800s"`는 방화벽 TCP 유휴 타임아웃(1800초)과 정확히 일치하여, 방화벽이 커넥션을 드롭한 시점과 Liberty가 커넥션을 정리하려는 시점이 경합(race condition)하는 구간이 존재했습니다. 고정 풀(Fixed-size pool, `minPoolSize=15`=`maxPoolSize=15`) 환경에서는 방화벽에 의해 무단 차단된 커넥션이 풀에 잔류하여 장애를 유발할 수 있습니다.
+>
+> | 파라미터 | 변경 전 | 변경 후 | 설계 근거 |
+> | :--- | :--- | :--- | :--- |
+> | `maxIdleTime` | 1800s | **900s** | 방화벽 타임아웃(1800s)의 50% 수준으로 단축. 유휴 커넥션을 방화벽 드롭 이전에 풀에서 안전하게 제거 |
+> | `agedTimeout` | (미설정) | **1740s** | 커넥션 최대 수명을 PG `idle_session_timeout`(1800s)보다 60초 짧게 설정하여 DB 단에서의 강제 차단 방지 |
+> | `reapTime` | 300s | **60s** | 풀 정리(reaper) 주기를 60초로 단축하여 `maxIdleTime`/`agedTimeout` 도달 커넥션을 신속히 회수 |
 
 `jvm.options (8GB 호스트 / 인스턴스당 Heap 2.5GB 기준)`
 ```text
