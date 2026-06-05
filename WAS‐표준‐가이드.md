@@ -51,8 +51,8 @@ G1 GC 전환: 이 단계부터는 리전 크기가 최소 4MB 이상으로 확�
 * **HikariCP maxLifetime**: `1,740,000ms (29분)` (PG idle_session_timeout보다 반드시 1분 이상 짧게 설정)
 * **HikariCP connectionTimeout**: `30,000ms (30초)` (풀 획득 대기 시간)
 * **HikariCP minimumIdle**: `= maxPoolSize` (Fixed-size pool 유지, 풀 축소/확장 오버헤드 제거)
-* **HikariCP keepaliveTime**: `240,000ms (4분)`
-  * 주의: WAS와 DB 사이에 방화벽(Firewall)이 존재하는 경우, 방화벽의 세션 유휴 타임아웃(Idle Timeout)에 의해 커넥션이 무단 차단되는 것을 방지하기 위해 keepaliveTime을 방화벽 타임아웃보다 짧은 주기(표준 4분)로 반드시 명시해야 합니다. (JDBC 4이상을 지원하므로 별도의 connectionTestQuery 지정을 지양하고 드라이버 자체 isValid() 메커니즘 활용 권장)
+* **HikariCP keepaliveTime**: `60,000ms (1분)`
+  * 주의: WAS와 DB 사이에 방화벽(Firewall)이 존재하는 경우, 방화벽의 세션 유휴 타임아웃(Idle Timeout)에 의해 커넥션이 무단 차단되는 것을 방지하기 위해 keepaliveTime을 방화벽 타임아웃보다 짧은 주기(표준 4분이지만, 장애복구 고려하여 1분으로 설)로 반드시 명시해야 합니다. (JDBC 4이상을 지원하므로 별도의 connectionTestQuery 지정을 지양하고 드라이버 자체 isValid() 메커니즘 활용 권장)
 * **PG idle_session_timeout**: `1,800,000ms (30분)` (DB 서버 설정값)
 
 ---
