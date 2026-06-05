@@ -42,7 +42,7 @@
 | 중간 | **client_idle_limit** | `600` (10min) | * 클라이언트 유휴 타임아웃 |
 | 높음 | **reserved_connections** | `1 ~ 2` | * PgPool 관리용 예약 슬롯 |
 
-> **[참고사항]** **[4GB RAM 독립 서버 가이드]** PgPool-II 전용 서버가 4GB RAM 사양이므로, `num_init_children = 120` 구동 시 프로세스 메모리 점유율(약 1GB 내외)은 안정 범위이나, 다중 자식 프로세스의 안정적인 포크(Fork) 및 세션 유지를 위해 OS 커널 세마포어 상한선 설정이 필수이다. Linux `sysctl.conf`에 `kernel.sem = 250 32000 100 128` 설정을 표준화한다.
+> **[참고사항]** **[4GB RAM 독립 서버 가이드]** PgPool-II 전용 서버가 4GB RAM 사양이므로, `num_init_children = 120` 구동 시 프로세스 메모리 점유율(약 1GB 내외)은 안정 범위이나, 다중 자식 프로세스의 안정적인 포크(Fork) 및 세션 유지를 위해 OS 커널 세마포어 상한선 설정이 필수이다. Linux `sysctl.conf`에 `kernel.sem = 250 32000 250 128` 설정을 표준화한다.
 
 ### 1.3 MongoDB 핵심 파라미터
 
@@ -61,7 +61,7 @@
 
 | DB 서버 RAM | shared_buffers | effective_cache_size | work_mem | maintenance_work_mem | wal_buffers | 비고 |
 | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **8 GB** | **2 GB** | 6 GB | 16 MB | 512 MB | 16 MB | 소규모 |
+| **8 GB** | **2 GB** | 6 GB | 10 MB | 384 MB | 16 MB | 소규모 |
 | **16 GB** | **4 GB** | 12 GB | 32 MB | 1 GB | 16 MB | 표준 |
 | **32 GB** | **8 GB** | 24 GB | 64 MB | 2 GB | 16 MB | 고성능 |
 | **64 GB** | **16 GB** | 48 GB | 128 MB | 4 GB | 16 MB | 대규모 |
