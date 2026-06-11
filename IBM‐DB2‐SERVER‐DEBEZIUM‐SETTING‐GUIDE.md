@@ -216,7 +216,9 @@ capture_schema=asncdc
 capture_server={DB_SCHEMA_NAME}
 ```
 
-## 6. 테이블 CDC 활성화 방법
+
+
+## 6. 테이블 CDC 활성화 방법 (여기서 부터 진행 보류, 추후 테이블 선정해서 IT기획실 자체적으로 진행 예정)
 
 ### Step 1. DATA CAPTURE CHANGES 활성화
 
