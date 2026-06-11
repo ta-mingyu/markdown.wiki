@@ -1,9 +1,5 @@
 # DB 서버 표준 설정 가이드라인 V3
 
-> **버전**: V3 -- MongoDB 8.0 LTS / 8.3 기준 전면 갱신 (PostgreSQL V2 내용 유지)
-> **V2 대비 주요 변경**: MongoDB 섹션 MongoDB 8.3(2026-06-11 기준 최신) 기준 전면 업데이트. 8.0 신규 파라미터(`defaultMaxTimeMS`, `cacheSizePct`) 추가. Write Concern 동작 변경 반영. Shard Key resharding 개선사항 반영. TCMalloc per-CPU 캐시 변화 반영. Deprecated 기능(Index Filters, Hedged Reads, LDAP) 안내 추가.
-> **V2 원본**: `reports/db-standard-guide-v2.md` 보존
-
 ---
 
 ## Quick Cheatsheet
