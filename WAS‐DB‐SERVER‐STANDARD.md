@@ -433,11 +433,11 @@ graph LR
 
 | 파라미터 | Primary | Replica | 역할 |
 |:---|:---:|:---:|:---|
-| **wal_level** | `replica` | -- | WAL(Write-Ahead Log)에 기록할 정보의 수준을 정의함. `replica`는 스트리밍 복제에 필요한 충분한 정보를 WAL에 포함시키는 설정으로, 복제 구성에서 필수임. `minimal`로 설정하면 복제가 불가능해짐 |
+| **wal_level** | `replica` | (상속) | WAL(Write-Ahead Log)에 기록할 정보의 수준을 정의함. `replica`는 스트리밍 복제에 필요한 충분한 정보를 WAL에 포함시키는 설정으로, 복제 구성에서 필수임. `minimal`로 설정하면 복제가 불가능해짐. Replica는 Primary의 wal_level 설정을 상속받음 |
 | **max_wal_senders** | `5` | `5` | WAL 스트리밍 연결(Replication Connection)의 최대 허용 개수. 장애 시 Replica가 Primary로 승격(Promote)한 후 다운스트림 복제본 수용 및 백업 연결을 즉시 허용해야 하므로 Primary와 동일하게 설정함 |
-| **hot_standby** | -- | `on` | Replica 노드에서 읽기 쿼리를 수용할지 여부. PgPool-II의 읽기 분산(Load Balance) 기능이 동작하려면 반드시 `on`이어야 함 |
-| **hot_standby_feedback** | -- | `on` | Replica 읽기 분산 시 Primary의 Vacuum 작업으로 인한 쿼리 취소(Conflict) 방지. 이 설정이 없으면 Replica에서 실행 중인 긴 SELECT 쿼리가 Primary의 VACUUM에 의해 강제 취소될 수 있음 |
-| **archive_mode** | -- | `always` | WAL 스트리밍 단절 시 아카이브 로그를 통한 복제 재동기화 보장. `always` 설정은 Replica 노드에서도 아카이빙을 수행하여 승격(Promote) 후에도 WAL 복구가 가능하도록 보장함 |
+| **hot_standby** | (해당 없음) | `on` | Replica 노드에서 읽기 쿼리를 수용할지 여부. PgPool-II의 읽기 분산(Load Balance) 기능이 동작하려면 반드시 `on`이어야 함 |
+| **hot_standby_feedback** | (해당 없음) | `on` | Replica 읽기 분산 시 Primary의 Vacuum 작업으로 인한 쿼리 취소(Conflict) 방지. 이 설정이 없으면 Replica에서 실행 중인 긴 SELECT 쿼리가 Primary의 VACUUM에 의해 강제 취소될 수 있음 |
+| **archive_mode** | `always` | `always` | WAL 아카이빙 활성화. `always` 설정은 Primary 및 Replica 양쪽 모두에서 아카이빙을 수행하여, 장애 시 Replica가 Primary로 승격(Promote)한 후에도 WAL 복구가 가능하도록 보장함 |
 | **max_connections** | `100` | `100` | PostgreSQL이 수용할 수 있는 최대 동시 클라이언트 연결 수. OOM 예방을 위해 100으로 엄격히 제한함. PgPool이 커넥션 풀링 및 큐잉을 담당하므로, num_init_children(120) > max_connections(100) 구조에서 초과분은 PgPool 큐에서 안전 대기함 |
 
 #### PgPool-II 전용 파라미터
