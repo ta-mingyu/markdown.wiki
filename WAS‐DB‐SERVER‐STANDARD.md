@@ -312,7 +312,7 @@ echo never > /sys/kernel/mm/transparent_hugepage/defrag
 | 파라미터 | 값 | 역할 |
 |:---|:---|:---|
 | **vm.swappiness** | `1` | PostgreSQL은 `shared_buffers`로 자체 버퍼 캐시를 관리하며, 커널 페이지 캐시와 이중 캐싱됨. 스와핑이 발생하면 `shared_buffers`의 데이터가 디스크로 내려가 전체 쿼리 성능이 급격히 저하됨. JVM(10)과 달리 거의 스왑을 허용하지 않아야 함 |
-| **vm.overcommit_memory** | `2` | 메모리 오버커밋을 엄격 모드로 설정. PostgreSQL은 fork 기반으로 백엔드 프로세스를 생성하므로, 기본값(0)에서는 OOM Killer가 postmaster를 죽여 **전체 인스턴스 장애**를 유발할 수 있음. `2`로 설정하면 물리 메모리 + Swap 이상의 할당을 거부하여 OOM Killer 개입을 원천 차단함 (PostgreSQL 공식 권장) |
+| **vm.overcommit_memory** | `2` | 메모리 오버커밋을 엄격 모드로 설정. PostgreSQL은 fork 기반으로 백엔드 프로세스를 생성하므로, 기본값(0)에서는 OOM Killer가 postmaster를 죽여 **전체 인스턴스 장애**를 유발할 수 있음. `2`로 설정하면 물리 메모리 및 Swap 범위를 초과하는 과도한 오버커밋 할당 요청을 커널 단에서 사전에 거부(ENOMEM 반환)함으로써, OOM Killer가 데이터베이스 메인 프로세스(postmaster)를 임의로 강제 종료하여 전체 인스턴스 장애로 전파되는 리스크를 실질적으로 방지함 (PostgreSQL 공식 권장) |
 | **vm.overcommit_ratio** | `90` | `overcommit_memory=2` 모드에서 **커밋 가능한 총 메모리 한도 비율**. `Committable = Swap + (Physical RAM × ratio%)`. 기본값 50%는 현대 서버에 너무 낮아, 예를 들어 16GB 서버의 경우 8GB까지만 커밋 가능 → PostgreSQL `shared_buffers`(4GB) + 백엔드 프로세스 메모리가 한도 초과로 "Cannot allocate memory" 장애 발생. 90%로 상향하여 물리 RAM의 90%까지 커밋을 허용하면, 모든 RAM 스펙(8/16/32/64GB)에서 PostgreSQL 최대 메모리 요구량을 수용하면서도 10% 안전 마진 확보 (PostgreSQL 공식 문서 권장: "You might also wish to modify the related setting vm.overcommit_ratio") |
 | **Transparent Huge Pages** | **disabled** (`never`) | PostgreSQL의 OLTP 접근 패턴은 희소(sparse)하여 THP의 연속 메모리 할당 방식과 맞지 않음. THP 활성화 시 백그라운드 compaction에 의해 **수백 ms 단위의 지연 스파이크**가 간헐적으로 발생하여 쿼리 응답 시간 편차가 커짐. MongoDB 8.0과 **정반대 방향**이므로 주의 |
 | **vm.dirty_background_ratio** | `5` | 더티 페이지(수정 후 디스크에 아직 기록되지 않은 페이지)가 전체 메모리의 5%에 도달하면 백그라운드 플러시 시작. 기본값(10)보다 낮추어 WAL 및 체크포인트 쓰기 부하를 시간에 걸쳐 분산시킴. 그렇지 않으면 더티 페이지가 한꺼번에 플러시되어 I/O 버스트 발생 |
@@ -375,7 +375,7 @@ net.ipv4.ip_local_port_range = 32768 65535
 
 | 파라미터 | 값 | 역할 |
 |:---|:---|:---|
-| **kernel.sem** | `250 32000 250 128` | PgPool-II가 child 프로세스당 System V 세마포어를 사용함. `num_init_children = 120` 구동 시 필요한 세마포어 세트를 수용하기 위한 최소 설정. 값이 부족하면 PgPool 기동 시 "could not create semaphore set" 에러 발생. 형식: `SEMMSL SEMMNS SEMOPM SEMMNI` (PgPool-II 공식 문서) |
+| **kernel.sem** | `250 32000 250 128` | PgPool-II가 child 프로세스당 System V 세마포어를 사용함. `num_init_children = 97` 구동 시 필요한 세마포어 세트를 수용하기 위한 최소 설정. 값이 부족하면 PgPool 기동 시 "could not create semaphore set" 에러 발생. 형식: `SEMMSL SEMMNS SEMOPM SEMMNI` (PgPool-II 공식 문서) |
 | **vm.swappiness** | `10` | PgPool은 WAS와 유사한 네트워크 프록시 역할이므로 JVM과 동일한 수준 적용 |
 | **tcp_fin_timeout** | `15` | PgPool→PostgreSQL 연결 종료 후 TIME_WAIT 소켓 신속 정리 |
 | **tcp_tw_reuse** | `1` | TIME_WAIT 소켓 재사용으로 포트 고갈 방지 |
@@ -383,7 +383,7 @@ net.ipv4.ip_local_port_range = 32768 65535
 
 > **PgPool-II + PostgreSQL 병설 서버**: PgPool-II와 PostgreSQL이 동일 호스트에 구성된 경우, 양쪽 파라미터를 **모두 적용**해야 함. 단, `vm.swappiness`는 충돌하므로 DB 서버 기준인 `1`을 우선 적용.
 >
-> **PgPool-II 독립 서버 (4GB RAM)**: `num_init_children = 120` 구동 시 프로세스 메모리 점유율(약 1GB 내외)은 안정 범위이나, 반드시 `kernel.sem` 설정이 선행되어야 함.
+> **PgPool-II 독립 서버 (4GB RAM)**: `num_init_children = 97` 구동 시 프로세스 메모리 점유율(약 800MB 내외)은 안정 범위이나, 반드시 `kernel.sem` 설정이 선행되어야 함.
 
 ---
 
@@ -437,14 +437,14 @@ graph LR
 | **max_wal_senders** | `5` | `5` | WAL 스트리밍 연결(Replication Connection)의 최대 허용 개수. 장애 시 Replica가 Primary로 승격(Promote)한 후 다운스트림 복제본 수용 및 백업 연결을 즉시 허용해야 하므로 Primary와 동일하게 설정함 |
 | **hot_standby** | (해당 없음) | `on` | Replica 노드에서 읽기 쿼리를 수용할지 여부. PgPool-II의 읽기 분산(Load Balance) 기능이 동작하려면 반드시 `on`이어야 함 |
 | **hot_standby_feedback** | (해당 없음) | `on` | Replica 읽기 분산 시 Primary의 Vacuum 작업으로 인한 쿼리 취소(Conflict) 방지. 이 설정이 없으면 Replica에서 실행 중인 긴 SELECT 쿼리가 Primary의 VACUUM에 의해 강제 취소될 수 있음 |
-| **archive_mode** | `always` | `always` | WAL 아카이빙 활성화. `always` 설정은 Primary 및 Replica 양쪽 모두에서 아카이빙을 수행하여, 장애 시 Replica가 Primary로 승격(Promote)한 후에도 WAL 복구가 가능하도록 보장함 |
-| **max_connections** | `100` | `100` | PostgreSQL이 수용할 수 있는 최대 동시 클라이언트 연결 수. OOM 예방을 위해 100으로 엄격히 제한함. PgPool이 커넥션 풀링 및 큐잉을 담당하므로, num_init_children(120) > max_connections(100) 구조에서 초과분은 PgPool 큐에서 안전 대기함 |
+| **archive_mode** | `always` | `always` | WAL 아카이빙 활성화. `always` 설정은 Primary뿐만 아니라 **Replica(Standby) 상태에서도 아카이빙을 수행**함. 이를 통해 Replica 노드에서 직접 백업을 수행하거나, 계층형(Cascaded) 복제 구성에서 하위 Replica에게 WAL을 제공할 수 있음. 또한 Primary 아카이브에 결누락이 발생하더라도 Replica의 독립 아카이브로 복구 가능. 참고: `on` 설정에서도 승격(Promote) 후에는 아카이빙이 정상 작동하지만, Standby 상태에서는 아카이빙이 수행되지 않아 WAL 공백이 발생할 수 있음 (PostgreSQL 18 공식 문서) |
+| **max_connections** | `100` | `100` | PostgreSQL이 수용할 수 있는 최대 동시 클라이언트 연결 수. OOM 예방을 위해 100으로 엄격히 제한함. PgPool-II의 `num_init_children`(97)과 `max_pool`(1)의 곱이 `max_connections - superuser_reserved_connections`(97) 이하가 되도록 설계됨. 이는 PgPool-II 공식 문서가 요구하는 필수 공식(`max_pool × num_init_children ≤ max_connections - superuser_reserved_connections`)을 만족함 |
 
 #### PgPool-II 전용 파라미터
 
 | 파라미터 | 표준값 | 역할 |
 |:---|:---|:---|
-| **num_init_children** | `Sum(WAS maxPoolSize) 감안` (단, 4GB RAM 인프라 고려 Max 120 제한) | PgPool이 수용할 동시 클라이언트 연결(프로세스) 수. PgPool은 child 프로세스당 1개의 클라이언트 연결을 처리하므로, 이 값이 WAS 전체 풀 합산보다 커야 함. 120개가 순간 폭주 시 100개는 즉시 처리(PG max_connections), 20개는 PgPool 큐에서 안전 대기. 과소 설정 시 WAS에서 커넥션 획득 실패 발생 |
+| **num_init_children** | `97` (`max_connections - superuser_reserved_connections`) | PgPool이 수용할 동시 클라이언트 연결(프로세스) 수. PgPool-II 공식 문서가 요구하는 필수 공식 `max_pool × num_init_children ≤ (max_connections - superuser_reserved_connections)`을 만족해야 함. `max_pool=1`, `max_connections=100`, `superuser_reserved_connections=3`이므로 `num_init_children=97`이 상한임. 97개를 초과하는 클라이언트 연결 요청은 PgPool Listen Queue에서 대기하다가 child 프로세스가 해제되면 순차적으로 처리됨 (Client→PgPool 계층의 큐잉은 PgPool-II의 정상 동작임). 이 값을 `max_connections`을 초과하여 설정하면 PostgreSQL이 "FATAL: sorry, too many clients already" 오류를 반환하고 장애 조치(failover)가 트리거될 수 있음 |
 | **max_pool** | 단일 DB/계정: `1` | 하나의 child 프로세스가 유지할 수 있는 DB 연결 수. 불필요한 상향 시 백엔드 연결(`num_init_children * max_pool`)이 기하급수적으로 증가하여 PgPool 서버 메모리 고갈을 초래함 |
 | **child_life_time** | `1,680` (28min) | PgPool child 프로세스의 최대 생존 시간(초). DB `idle_session_timeout`(30min)보다 짧게 설정하여 DB 측 강제 종료 전에 PgPool이 먼저 프로세스를 회수하도록 타임아웃 캐스케이드를 유지함 |
 | **connection_life_time** | `1,680` (28min) | PgPool → PostgreSQL 백엔드 연결의 최대 수명(초). DB 세션 타임아웃(30min)보다 짧게 설정하여 DB 또는 방화벽에 의한 강제 차단 전에 연결을 안전하게 갱신함 |
@@ -454,7 +454,7 @@ graph LR
 | **backend_clustering_mode** | `'streaming_replication'` | PgPool-II v4.x+의 스트리밍 복제 모드 설정. 기존 `master_slave_mode`는 폐지되었으므로 v4.x 이상에서는 반드시 이 값을 사용해야 함 |
 | **backend_weight0 / weight1** | Primary `1` / Replica `3` | 읽기 쿼리 분산 비율. Primary는 모든 쓰기 트랜잭션(INSERT/UPDATE/DELETE) 및 MVCC 가비지 관리(VACUUM) 부하를 전담하므로, 읽기 부하까지 동등하게 분배(1:1)하면 Primary의 자원이 과부하 상태가 될 수 있음. Primary의 가중치를 낮추고 Replica에 읽기 부하를 집중시키는 차등 구성(1:3)으로 Primary의 자원을 쓰기 트랜잭션 격리 및 정합성 보장에 집중시킴. 비율 산출 근거: Primary 1 : Replica 3 = SELECT 쿼리의 약 25%는 Primary, 약 75%는 Replica로 분산됨 |
 
-> **[4GB RAM 독립 서버 주의]** PgPool-II 전용 서버가 4GB RAM인 경우, `num_init_children = 120` 구동 시 프로세스 메모리 점유율(약 1GB 내외)은 안정 범위이나, OS 커널 세마포어 상한선 설정이 필수임. PgPool-II 서버 전용 커널 파라미터는 **2.5.5절**을 참조.
+> **[4GB RAM 독립 서버 주의]** PgPool-II 전용 서버가 4GB RAM인 경우, `num_init_children = 97` 구동 시 프로세스 메모리 점유율(약 800MB 내외)은 안정 범위이나, OS 커널 세마포어 상한선 설정이 필수임. PgPool-II 서버 전용 커널 파라미터는 **2.5.5절**을 참조.
 >
 > 향후 복수 DB/계정 매핑으로 `max_pool`이 2 이상으로 증가할 경우, 백엔드 최대 연결 수(`num_init_children * max_pool`)가 기하급수적으로 늘어나 PgPool 서버 메모리 고갈을 초래할 수 있음. 멀티 DB 환경 확장 시에는 `num_init_children` 하향 조정 또는 PgPool 서버 RAM 증설이 선행되어야 함.
 
@@ -493,7 +493,7 @@ max_wal_senders = 5                 # Replica + 여유
 # -------------------------------------------------------
 # Connections
 # -------------------------------------------------------
-max_connections = 100               # OOM 예방 100 고정, PgPool 큐잉으로 초과분 대기
+max_connections = 100               # OOM 예방 100 고정, PgPool num_init_children(97)로 백엔드 연결 제한
 superuser_reserved_connections = 3
 hot_standby = on
 hot_standby_feedback = on           # Replica: Vacuum 충돌 방지
@@ -530,7 +530,7 @@ effective_io_concurrency = 200
 # -------------------------------------------------------
 # Connection Pooling
 # -------------------------------------------------------
-num_init_children = 120          # WAS 풀 합산 + 여유
+num_init_children = 97           # max_connections(100) - superuser_reserved(3) = 97
 max_pool = 1                     # 단일 DB/단일 계정
 child_life_time = 1680           # 28min
 connection_life_time = 1680      # 28min
@@ -934,17 +934,39 @@ PostgreSQL Session Timeout Guardrails
 
 다수의 서비스가 단일 DB 인스턴스를 공유하는 환경에서, 특정 애플리케이션의 트래픽 스파이크가 타 서비스의 커넥션을 고갈시키는 것을 차단하기 위한 자원 격리(Partitioning) 규칙임.
 
+#### 직접 연결 (WAS → PostgreSQL Standalone)
+
+PgPool-II 없이 WAS가 DB에 직접 연결하는 환경에서 적용함.
+
 ```
-DB max_connections = 1,000 (DB 서버 설정)
+DB max_connections = 100 (DB 서버 설정)
       |
-      +-- 30% 예약 (300): 관리자 세션, 모니터링, pg_terminate_backend, 긴급 접속
+      +-- 30 예약: 관리자 세션(superuser_reserved_connections=3), 모니터링, 긴급 접속
       |
-      +-- 70% 가용 (700): 애플리케이션 커넥션 풀 전체 합산 상한
+      +-- 70 가용: 애플리케이션 커넥션 풀 전체 합산 상한 (max_connections * 0.7)
              |
              +-- 팀별 쿼터 할당 (서비스 중요도 + 트래픽 가중치 기반)
 ```
 
-> **절대 제약**: 모든 애플리케이션의 `maxPoolSize` 합산값은 `DB max_connections * 0.7`을 **초과해서는 안 됨**
+> **절대 제약 (직접 연결 시)**: 모든 애플리케이션의 `maxPoolSize` 합산값은 `DB max_connections * 0.7`(=70)을 **초과해서는 안 됨**
+
+#### PgPool-II 경유 연결 (WAS → PgPool-II → PostgreSQL)
+
+PgPool-II가 중간 계층으로 존재하는 프로덕션 환경에서는 PgPool-II가 DB 연결을 통제하므로, WAS 풀 합산이 `max_connections`를 초과할 수 있음. 단, 다음 조건을 반드시 만족해야 함.
+
+```
+PgPool-II 공식 제약 (필수):
+  max_pool × num_init_children ≤ (max_connections - superuser_reserved_connections)
+  → 1 × 97 ≤ (100 - 3) = 97 ✓
+
+WAS → PgPool 계층:
+  WAS 전체 풀 합산(80~100) > num_init_children(97)
+  → 초과 클라이언트는 PgPool Listen Queue에서 대기 후 순차 처리
+  → WAS 풀은 최대치를 상한으로 설계한 것이며, 실제 동시 활성 연결은
+     피크 타임에도 97 이하인 것이 일반적임
+```
+
+> **PgPool-II 환경에서의 70% Rule 재해석**: 직접 연결 환경의 70% Ceiling Rule은 PgPool-II 환경에서는 PgPool-II 공식(`max_pool × num_init_children ≤ max_connections - reserved`)으로 대체됨. WAS 풀 합산이 `num_init_children`을 초과하더라도 PgPool Listen Queue가 초과분을 안전하게 흡수함.
 
 ### 5.2 팀별 최종 확정 maxPoolSize
 
@@ -965,17 +987,18 @@ DB max_connections = 1,000 (DB 서버 설정)
 | 대상 서비스 | 나이스M (Nice M) | PostgreSQL(via PgPool-II) + MongoDB 운영 |
 | 총 WAS 인스턴스 수 | 4개 (이중화) | WAS 표준 설정 기준 |
 | 전체 WAS 풀 합산 | **80 ~ 100개** | 인스턴스당 20~25 |
-| **PgPool num_init_children** | **120** | WAS 풀 합산(100) 대비 안전 마진 |
+| **PgPool num_init_children** | **97** | `max_connections(100) - superuser_reserved(3) = 97` (PgPool-II 공식 공식 준수) |
 | **PgPool max_pool** | **1** | 단일 DB/단일 계정 |
-| PgPool → PG 이론상 최대 연결 | 120개 | `num_init_children(120) * max_pool(1)` |
-| **PG 권장 max_connections** | **100** | OOM 예방 100 고정. PgPool 큐잉으로 120개 클라이언트 수용 |
+| PgPool → PG 최대 백엔드 연결 | 97개 | `num_init_children(97) × max_pool(1)` ≤ `max_connections(100) - superuser_reserved(3)` |
+| **PG max_connections** | **100** | OOM 예방 100 고정. PgPool `num_init_children`(97)로 백엔드 연결 제한 |
+| WAS 풀(80~100) > num_init_children(97) | 정상 | 초과 클라이언트는 PgPool Listen Queue에서 대기 후 순차 처리. WAS 풀은 최대치를 상한으로 설계한 것이며, 실제 동시 활성 연결은 피크 타임에도 97 이하인 것이 일반적임 |
 
 ### 5.4 아키텍처별 커넥션 풀 전략
 
 | 아키텍처 | 커넥션 풀 계층 | WAS 설정 | 중간 계층 | DB 설정 |
 |:---|:---|:---|:---|:---|
 | **PG Standalone** (개발/테스트) | WAS → PG | HikariCP maxPoolSize=15~30 | 없음 | max_conn = 100 고정 |
-| **PG PgPool+SR** (프로덕션) | WAS → PgPool → PG | HikariCP maxPoolSize=20~25 | PgPool num_init_children >= Sum + 여유 | max_conn = 100 고정 (PgPool 큐잉) |
+| **PG PgPool+SR** (프로덕션) | WAS → PgPool → PG | HikariCP maxPoolSize=20~25 | PgPool num_init_children = max_conn - reserved (97) | max_conn = 100 고정 (공식: max_pool × num_init_children ≤ max_conn - reserved) |
 | **MongoDB RS** (프로덕션) | WAS → RS | maxPoolSize=20~50 (MongoDB Driver) | 없음 | maxIncomingConnections=65536 |
 
 ---
@@ -1067,7 +1090,8 @@ DB max_connections = 1,000 (DB 서버 설정)
 | 검증 항목 | 충족 조건 | 위반 시 영향 |
 |:---|:---|:---|
 | `shared_buffers` <= RAM * 0.25 | PostgreSQL 공식 권장 | OOM, 커널 페이지 캐시 부족 |
-| `max_connections` = 100 고정 (PgPool 큐잉 구조) | OOM 예방 | OOM 발생, DB 서버 다운 |
+| `max_connections` = 100 고정 | OOM 예방 | OOM 발생, DB 서버 다운 |
+| `max_pool × num_init_children` ≤ `max_connections - superuser_reserved_connections` | PgPool-II 공식 공식 준수 | "too many clients already" 오류, failover 트리거 |
 | `vm.swappiness` = 1 (PostgreSQL 서버) | DB 서버 안정성 | 스와핑 시 쿼리 성능 급감 |
 | `vm.overcommit_memory` = 2 (PostgreSQL 서버) | OOM Killer 방지 | postmaster 강제 종료 → 전체 장애 |
 | `vm.overcommit_ratio` = 90 (PostgreSQL 서버) | overcommit_memory=2 시 커밋 한도 보장 | 기본 50% → "Cannot allocate memory" 장애 |
