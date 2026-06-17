@@ -207,29 +207,29 @@ JAVA_OPTS="-Xms2560m -Xmx2560m \
 
 #### 서버 유형별 OS 커널 파라미터 비교 매트릭스
 
-| 파라미터 | WAS 서버 | PostgreSQL 서버 | MongoDB 서버 (8.0+) | PgPool-II 서버 | 비고 |
-|:---|:---:|:---:|:---:|:---:|:---|
-| **vm.swappiness** | `10` | `1` | `1` | `10` | DB는 자체 캐시 관리. 스와핑 시 성능 붕괴 |
-| **vm.overcommit_memory** | `0` (기본) | `2` | `1` | `0` | PG: OOM Killer 방지. Mongo 8.0: TCMalloc 요구 |
-| **vm.overcommit_ratio** | — | `90` | — | — | PG 전용: overcommit_memory=2 시 기본 50%는 너무 낮아 메모리 할당 거부 발생 |
-| **Transparent Huge Pages** | enabled | **disabled** | **enabled** | enabled | PG OLTP는 희소 접근→지연 유발. Mongo 8.0은 반대 |
-| **vm.dirty_background_ratio** | 기본(`10`) | `5` | `5` | 기본 | DB는 더 빠른 백그라운드 플러시 필요 |
-| **vm.dirty_ratio** | 기본(`20`) | `10` | `15` | 기본 | DB는 더 낮게 설정하여 동기 플러시(블로킹) 방지 |
-| **kernel.sem** | — | — | — | `250 32000 250 128` | PgPool child 프로세스 세마포어 |
-| **ip_local_port_range** | `32768~65535` | 기본 유지 | 기본 유지 | `32768~65535` | WAS/PgPool만 대량 아웃바운드 커넥션 |
-| **tcp_fin_timeout** | `15` | 기본 유지 | 기본 유지 | `15` | 단기 커넥션 빈번한 계층만 단축 |
-| **tcp_tw_reuse** | `1` | 기본 유지 | 기본 유지 | `1` | TIME_WAIT 소켓 재사용 |
-| **tcp_keepalive_time** | `300` | `300` | 기본 유지 | `300` | |
-| **tcp_keepalive_intvl** | `30` | `30` | 기본 유지 | `30` | |
-| **tcp_keepalive_probes** | `5` | `5` | 기본 유지 | `5` | |
-| **tcp_max_syn_backlog** | `4,096` | `4,096` | `4,096` | `4,096` | 공통 |
-| **somaxconn** | `4,096` | `4,096` | `4,096` | `4,096` | 공통 |
-| **fs.file-max** | `2,097,152` | `2,097,152` | `2,097,152` | `2,097,152` | 공통 |
-| **ulimit -n** | `1,048,576` | `1,048,576` | `64,000` 이상 | `1,048,576` | MongoDB 공식 최소 64,000 |
-| **ulimit -u** | `65,536` | `65,536` | `64,000` 이상 | `65,536` | MongoDB 공식 권장 64,000 |
-| **ulimit -f / -t** | 기본 | 기본 | `unlimited` | 기본 | MongoDB 공식 권장 |
-| **vm.min_free_kbytes** | — | `102400` | — | — | PG 메모리 스파이크 여유 보장 |
-| **vm.zone_reclaim_mode** | — | `0` | — | — | NUMA 환경 PG 성능 저하 방지 |
+| 파라미터 | WAS 서버 | PostgreSQL 서버 | MongoDB 서버 (8.0+) | PgPool-II 서버 | 기본값 | 비고 |
+|:---|:---:|:---:|:---:|:---:|:---:|:---|
+| **vm.swappiness** | `10` | `1` | `1` | `10` | `60` | 커널이 디스크 스왑을 시작하는 임계치. DB는 shared_buffers/WiredTiger 캐시가 디스크로 내려가면 성능 붕괴 → 거의 허용 안 함(1). WAS는 JVM Heap이 독립적이라 커널 캐시 영역 스왑이 비교적 무해 → 완화(10) |
+| **vm.overcommit_memory** | `0` | `2` | `1` | `0` | `0` | PG는 fork 기반 백엔드 생성 시 OOM Killer가 postmaster 종료 → 인스턴스 전체 장애. `2`(엄격 모드)로 사전 거부(ENOMEM). Mongo 8.0은 TCMalloc per-CPU 캐시가 `1`(항상 허용) 요구. **둘이 충돌 → 물리 서버 분리 필수** |
+| **vm.overcommit_ratio** | — | `90` | — | — | `50` | `overcommit_memory=2` 전용. 커밋 한도 = `Swap + (RAM × ratio%)`. 기본 50%는 16GB 서버 기준 8GB만 커밋 → PG shared_buffers + 백엔드 메모리 부족. 90%로 상향하여 10% 안전 마진 확보 |
+| **Transparent Huge Pages** | enabled | **disabled** | **enabled** | enabled | enabled | PG OLTP는 희소 접근(sparse) 패턴 → THP compaction이 수백 ms 지연 스파이크 유발 → disabled. Mongo 8.0은 TCMalloc이 THP 활용 → enabled. **정반대 방향이므로 주의** |
+| **vm.dirty_background_ratio** | `10` | `5` | `5` | `10` | `10` | 더티 페이지가 전체 메모리의 N% 도달 시 백그라운드 플러시 시작. DB는 WAL/체크포인트 쓰기가 한꺼번에 몰리는 I/O 버스트 방지를 위해 더 일찍 시작(5%). WAS/PgPool은 기본값 유지 |
+| **vm.dirty_ratio** | `20` | `10` | `15` | `20` | `20` | 더티 페이지 N% 도달 시 **쓰기 프로세스 블로킹 + 동기 플러시 강제**. DB는 동기 플러시 = 쿼리 응답 지연 → 낮게 설정. Mongo는 WiredTiger 자체 스케줄링이 있어 PG보다 여유(15%) |
+| **kernel.sem** | — | — | — | `250 32000 250 128` | `250 32000 32 128` | PgPool이 child 프로세스당 System V 세마포어 사용. SEMOPM(3번째 값) 32→250 상향: `num_init_children=120` 구동 시 한 번의 `semop()`으로 처리 가능한 연산 수를 늘려 세마포어 병목 해소 |
+| **ip_local_port_range** | `32768~65535` | `32768~60999` | `32768~60999` | `32768~65535` | `32768~60999` | 아웃바운드 임시 포트 범위. WAS/PgPool은 대량 아웃바운드 커넥션 → 상한 65535로 확장 (약 4,500개 추가 가용 포트). DB는 인바운드 위주 → 기본값 유지. 시작점을 1024까지 내리지 않는 이유는 서비스 포트(8080, 5432, 27017 등)와 중첩 장애 방지 |
+| **tcp_fin_timeout** | `15` | `60` | `60` | `15` | `60` | 연결 종료 후 FIN-WAIT-2 소켓 유지 시간. WAS/PgPool은 요청 1건당 커넥션 획득-반납하는 단기 커넥션 빈번 → TIME_WAIT 누적 방지를 위해 15초로 단축. DB는 장기 커넥션 위주 → 변경 불필요 |
+| **tcp_tw_reuse** | `1` | `2` | `2` | `1` | `2` | TIME_WAIT 소켓 재사용 허용 범위. 기본=2는 loopback만. WAS/PgPool은 대량 아웃바운드 → global(1)로 확장하여 포트 고갈(Ephemeral Port Exhaustion) 방지. DB는 인바운드 위치 → 기본값 유지 |
+| **tcp_keepalive_time** | `300` | `300` | `300` | `300` | `7200` | 최초 Keepalive 프로브 대기 시간. 기본 7,200초(2시간)는 죽은 커넥션을 너무 오래 방치 → 300초(5분)로 단축. 모든 서버 공통 적용 |
+| **tcp_keepalive_intvl** | `30` | `30` | `30` | `30` | `75` | 프로브 재전송 간격 단축. 기본 75초 → 30초 |
+| **tcp_keepalive_probes** | `5` | `5` | `5` | `5` | `9` | 연속 실패 시 dead 판정. **dead 확정 시간**: `300+30×5=450초(7.5분)` vs 기본 `7200+75×9=7,875초(2시간 11분)` |
+| **tcp_max_syn_backlog** | `4,096` | `4,096` | `4,096` | `4,096` | `1,024` | SYN 수신 후 ACK 대기 중인 반개방(Half-Open) 연결의 SYN Queue 상한. **somaxconn과 반드시 동일하게 설정**: 커널이 `min(tcp_max_syn_backlog, somaxconn)`을 실제 크기로 사용하므로, 어느 한쪽이 작으면 그 값이 병목이 됨 |
+| **somaxconn** | `4,096` | `4,096` | `4,096` | `4,096` | `4096` (kernel 5.4+) | 3-way handshake 완료 후 accept() 대기열(Accept Queue) 상한. 트래픽 스파이크 시 OS 관문에서 패킷 Drop 방지. kernel 5.4+ 기본값과 동일 |
+| **fs.file-max** | `2,097,152` | `2,097,152` | `2,097,152` | `2,097,152` | 메모리 비례 자동 산정 | 시스템 전체 파일 디스크립터 상한. 모든 소켓 통신이 파일로 취급되어 대규모 동시 접속 시 Too many open files 방지. 미사용 시 메모리 비용이 0이므로 공통 높게 설정 |
+| **ulimit -n** | `1,048,576` | `1,048,576` | `64,000` 이상 | `1,048,576` | `1,024` | 프로세스당 FD 한도. Mongo는 공식 최소 64,000. 나머지는 1M. `infinity` 설정 시 커널이 FD 테이블용 ~8.6GB 할당하여 시스템 불안정 유발 (Red Hat Kernel Bug 2394600) |
+| **ulimit -u** | `65,536` | `65,536` | `64,000` 이상 | `65,536` | `4,096` | 프로세스/스레드 수 상한. `unlimited` 시 Fork Bomb에 무방비. Mongo 공식 권장 64,000. JVM 스레드당 ~1MB 스택을 고려하면 물리적 한계가 자연스러운 절대 상한 역할 |
+| **ulimit -f / -t** | unlimited | unlimited | `unlimited` | unlimited | `unlimited` | 파일 크기 및 CPU 시간 제한. Mongo는 대용량 데이터 처리 중 파일 크기 제한 도달 시 데이터 손상 위험으로 공식 명시적 설정 권장 |
+| **vm.min_free_kbytes** | — | `102400` | — | — | 자동 산정 (`4×√(RAM_KB)`) | 커널이 항상 확보하는 최소 여유 RAM. PG 대량 정렬/해시조인 시 메모리 급할 때 Direct Reclaim(전체 프로세스 일시정지) 방지. 100MB 예약 |
+| **vm.zone_reclaim_mode** | — | `0` | — | — | `0` | NUMA 환경에서 다른 노드 메모리 회수 금지. PG는 여러 백엔드가 shared_buffers 공유 접근 → NUMA 노드 간 회수 시 성능 급감. 기본값과 동일하나 설정 누락 방지를 위해 명시적 적용 |
 
 > **PostgreSQL과 MongoDB는 동일 호스트 병설 금지**: `vm.overcommit_memory` 설정이 PostgreSQL(`2`)과 MongoDB 8.0(`1`)에서 서로 충돌하므로, PostgreSQL과 MongoDB는 **반드시 물리적으로 분리된 서버**에서 운영해야 함.
 
@@ -375,7 +375,7 @@ net.ipv4.ip_local_port_range = 32768 65535
 
 | 파라미터 | 값 | 역할 |
 |:---|:---|:---|
-| **kernel.sem** | `250 32000 250 128` | PgPool-II가 child 프로세스당 System V 세마포어를 사용함. `num_init_children = 97` 구동 시 필요한 세마포어 세트를 수용하기 위한 최소 설정. 값이 부족하면 PgPool 기동 시 "could not create semaphore set" 에러 발생. 형식: `SEMMSL SEMMNS SEMOPM SEMMNI` (PgPool-II 공식 문서) |
+| **kernel.sem** | `250 32000 250 128` | PgPool-II가 child 프로세스당 System V 세마포어를 사용함. `num_init_children = 120` 구동 시 필요한 세마포어 세트를 수용하기 위한 최소 설정. 값이 부족하면 PgPool 기동 시 "could not create semaphore set" 에러 발생. 형식: `SEMMSL SEMMNS SEMOPM SEMMNI` (PgPool-II 공식 문서) |
 | **vm.swappiness** | `10` | PgPool은 WAS와 유사한 네트워크 프록시 역할이므로 JVM과 동일한 수준 적용 |
 | **tcp_fin_timeout** | `15` | PgPool→PostgreSQL 연결 종료 후 TIME_WAIT 소켓 신속 정리 |
 | **tcp_tw_reuse** | `1` | TIME_WAIT 소켓 재사용으로 포트 고갈 방지 |
@@ -383,7 +383,7 @@ net.ipv4.ip_local_port_range = 32768 65535
 
 > **PgPool-II + PostgreSQL 병설 서버**: PgPool-II와 PostgreSQL이 동일 호스트에 구성된 경우, 양쪽 파라미터를 **모두 적용**해야 함. 단, `vm.swappiness`는 충돌하므로 DB 서버 기준인 `1`을 우선 적용.
 >
-> **PgPool-II 독립 서버 (4GB RAM)**: `num_init_children = 97` 구동 시 프로세스 메모리 점유율(약 800MB 내외)은 안정 범위이나, 반드시 `kernel.sem` 설정이 선행되어야 함.
+> **PgPool-II 독립 서버 (4GB RAM)**: `num_init_children = 120` 구동 시 프로세스 메모리 점유율(약 1GB 내외)은 안정 범위이나, 반드시 `kernel.sem` 설정이 선행되어야 함.
 
 ---
 
@@ -438,13 +438,13 @@ graph LR
 | **hot_standby** | (해당 없음) | `on` | Replica 노드에서 읽기 쿼리를 수용할지 여부. PgPool-II의 읽기 분산(Load Balance) 기능이 동작하려면 반드시 `on`이어야 함 |
 | **hot_standby_feedback** | (해당 없음) | `on` | Replica 읽기 분산 시 Primary의 Vacuum 작업으로 인한 쿼리 취소(Conflict) 방지. 이 설정이 없으면 Replica에서 실행 중인 긴 SELECT 쿼리가 Primary의 VACUUM에 의해 강제 취소될 수 있음 |
 | **archive_mode** | `always` | `always` | WAL 아카이빙 활성화. `always` 설정은 Primary뿐만 아니라 **Replica(Standby) 상태에서도 아카이빙을 수행**함. 이를 통해 Replica 노드에서 직접 백업을 수행하거나, 계층형(Cascaded) 복제 구성에서 하위 Replica에게 WAL을 제공할 수 있음. 또한 Primary 아카이브에 결누락이 발생하더라도 Replica의 독립 아카이브로 복구 가능. 참고: `on` 설정에서도 승격(Promote) 후에는 아카이빙이 정상 작동하지만, Standby 상태에서는 아카이빙이 수행되지 않아 WAL 공백이 발생할 수 있음 (PostgreSQL 18 공식 문서) |
-| **max_connections** | `100` | `100` | PostgreSQL이 수용할 수 있는 최대 동시 클라이언트 연결 수. OOM 예방을 위해 100으로 엄격히 제한함. PgPool-II의 `num_init_children`(97)과 `max_pool`(1)의 곱이 `max_connections - superuser_reserved_connections`(97) 이하가 되도록 설계됨. 이는 PgPool-II 공식 문서가 요구하는 필수 공식(`max_pool × num_init_children ≤ max_connections - superuser_reserved_connections`)을 만족함 |
+| **max_connections** | `100` | `100` | PostgreSQL이 수용할 수 있는 최대 동시 클라이언트 연결 수. OOM 예방을 위해 100으로 엄격히 제한함. PgPool-II의 `num_init_children`(120)이 `max_connections`(100)을 초과하더라도, PgPool-II의 연결 풀링(커넥션 캐싱 및 재사용)으로 인해 실제 동시 백엔드 연결은 100 이하로 유지됨 (자세한 내용은 PgPool-II 전용 파라미터 참조) |
 
 #### PgPool-II 전용 파라미터
 
 | 파라미터 | 표준값 | 역할 |
 |:---|:---|:---|
-| **num_init_children** | `97` (`max_connections - superuser_reserved_connections`) | PgPool이 수용할 동시 클라이언트 연결(프로세스) 수. PgPool-II 공식 문서가 요구하는 필수 공식 `max_pool × num_init_children ≤ (max_connections - superuser_reserved_connections)`을 만족해야 함. `max_pool=1`, `max_connections=100`, `superuser_reserved_connections=3`이므로 `num_init_children=97`이 상한임. 97개를 초과하는 클라이언트 연결 요청은 PgPool Listen Queue에서 대기하다가 child 프로세스가 해제되면 순차적으로 처리됨 (Client→PgPool 계층의 큐잉은 PgPool-II의 정상 동작임). 이 값을 `max_connections`을 초과하여 설정하면 PostgreSQL이 "FATAL: sorry, too many clients already" 오류를 반환하고 장애 조치(failover)가 트리거될 수 있음 |
+| **num_init_children** | `120` | PgPool이 수용할 동시 클라이언트 연결(프로세스) 수. WAS로부터의 연결을 120개까지 수용하되, PgPool-II의 연결 풀링(커넥션 캐싱 및 재사용)으로 인해 실제 PostgreSQL 백엔드 동시 연결은 100 이하로 유지됨. 클라이언트가 연결을 해제하면 해당 child 프로세스의 백엔드 연결이 캐시되어 다음 클라이언트가 재사용하므로, 120개 프로세스가 모두 동시에 백엔드 연결을 점유하지 않음. 120개를 초과하는 클라이언트 연결 요청은 PgPool Listen Queue(kernel backlog)에서 대기하다가 child 프로세스가 해제되면 순차적으로 처리됨.<br><br>**⚠️ 최악 시나리오 경고**: PgPool-II 공식 문서는 `max_pool × num_init_children ≤ (max_connections - superuser_reserved_connections)` 공식을 권고함. `num_init_children=120`은 이 공식을 초과(1×120 > 97)하므로, 120개 child 프로세스가 **동시에** 백엔드 연결을 요구하는 극단적 피크 상황에서는 PostgreSQL이 `"FATAL: sorry, too many clients already"` 오류를 반환하고 failover가 트리거될 수 있음. 단, 실제 운영 환경에서는 WAS 커넥션 풀의 특성상 120개 연결이 모두 동시에 활성화되는 경우는 드물며, PgPool의 연결 캐싱으로 백엔드 연결이 재사용되므로 실무적으로 안정적으로 운영됨. **주기적인 피크 타임 백엔드 연결 수 모니터링(`SHOW POOL_PROCESSES`)이 필수** |
 | **max_pool** | 단일 DB/계정: `1` | 하나의 child 프로세스가 유지할 수 있는 DB 연결 수. 불필요한 상향 시 백엔드 연결(`num_init_children * max_pool`)이 기하급수적으로 증가하여 PgPool 서버 메모리 고갈을 초래함 |
 | **child_life_time** | `1,680` (28min) | PgPool child 프로세스의 최대 생존 시간(초). DB `idle_session_timeout`(30min)보다 짧게 설정하여 DB 측 강제 종료 전에 PgPool이 먼저 프로세스를 회수하도록 타임아웃 캐스케이드를 유지함 |
 | **connection_life_time** | `1,680` (28min) | PgPool → PostgreSQL 백엔드 연결의 최대 수명(초). DB 세션 타임아웃(30min)보다 짧게 설정하여 DB 또는 방화벽에 의한 강제 차단 전에 연결을 안전하게 갱신함 |
@@ -454,18 +454,18 @@ graph LR
 | **backend_clustering_mode** | `'streaming_replication'` | PgPool-II v4.x+의 스트리밍 복제 모드 설정. 기존 `master_slave_mode`는 폐지되었으므로 v4.x 이상에서는 반드시 이 값을 사용해야 함 |
 | **backend_weight0 / weight1** | Primary `1` / Replica `3` | 읽기 쿼리 분산 비율. Primary는 모든 쓰기 트랜잭션(INSERT/UPDATE/DELETE) 및 MVCC 가비지 관리(VACUUM) 부하를 전담하므로, 읽기 부하까지 동등하게 분배(1:1)하면 Primary의 자원이 과부하 상태가 될 수 있음. Primary의 가중치를 낮추고 Replica에 읽기 부하를 집중시키는 차등 구성(1:3)으로 Primary의 자원을 쓰기 트랜잭션 격리 및 정합성 보장에 집중시킴. 비율 산출 근거: Primary 1 : Replica 3 = SELECT 쿼리의 약 25%는 Primary, 약 75%는 Replica로 분산됨 |
 
-> **[4GB RAM 독립 서버 주의]** PgPool-II 전용 서버가 4GB RAM인 경우, `num_init_children = 97` 구동 시 프로세스 메모리 점유율(약 800MB 내외)은 안정 범위이나, OS 커널 세마포어 상한선 설정이 필수임. PgPool-II 서버 전용 커널 파라미터는 **2.5.5절**을 참조.
+> **[4GB RAM 독립 서버 주의]** PgPool-II 전용 서버가 4GB RAM인 경우, `num_init_children = 120` 구동 시 프로세스 메모리 점유율(약 1GB 내외)은 안정 범위이나, OS 커널 세마포어 상한선 설정이 필수임. PgPool-II 서버 전용 커널 파라미터는 **2.5.5절**을 참조.
 >
 > 향후 복수 DB/계정 매핑으로 `max_pool`이 2 이상으로 증가할 경우, 백엔드 최대 연결 수(`num_init_children * max_pool`)가 기하급수적으로 늘어나 PgPool 서버 메모리 고갈을 초래할 수 있음. 멀티 DB 환경 확장 시에는 `num_init_children` 하향 조정 또는 PgPool 서버 RAM 증설이 선행되어야 함.
 
 #### RAM별 파라미터 매트릭스 (PostgreSQL 노드)
 
-| DB 서버 RAM | shared_buffers | effective_cache_size | work_mem | maintenance_work_mem | wal_buffers | max_wal_size | max_wal_senders |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **8 GB** | 2 GB | 6 GB | 8 MB | 384 MB | 16 MB | 2 GB | 5 |
-| **16 GB** | 4 GB | 12 GB | 16 MB | 1 GB | 16 MB | 4 GB | 5 |
-| **32 GB** | 8 GB | 24 GB | 32 MB | 2 GB | 16 MB | 16 GB | 5 |
-| **64 GB** | 16 GB | 48 GB | 64 MB | 4 GB | 16 MB | 32 GB | 5 |
+| DB 서버 RAM | shared_buffers | effective_cache_size | work_mem | maintenance_work_mem | wal_buffers | max_wal_size | max_wal_senders | max_connections |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **8 GB** | 2 GB | 6 GB | 8 MB | 384 MB | 16 MB | 2 GB | 5 | 100 |
+| **16 GB** | 4 GB | 12 GB | 16 MB | 1 GB | 16 MB | 4 GB | 5 | 100 |
+| **32 GB** | 8 GB | 24 GB | 32 MB | 2 GB | 16 MB | 16 GB | 5 | 100 |
+| **64 GB** | 16 GB | 48 GB | 64 MB | 4 GB | 16 MB | 32 GB | 5 | 100 |
 
 #### 실무 설정 스크립트
 
@@ -493,7 +493,7 @@ max_wal_senders = 5                 # Replica + 여유
 # -------------------------------------------------------
 # Connections
 # -------------------------------------------------------
-max_connections = 100               # OOM 예방 100 고정, PgPool num_init_children(97)로 백엔드 연결 제한
+max_connections = 100               # OOM 예방 100 고정, PgPool 연결 풀링으로 백엔드 연결 제어
 superuser_reserved_connections = 3
 hot_standby = on
 hot_standby_feedback = on           # Replica: Vacuum 충돌 방지
@@ -530,7 +530,7 @@ effective_io_concurrency = 200
 # -------------------------------------------------------
 # Connection Pooling
 # -------------------------------------------------------
-num_init_children = 97           # max_connections(100) - superuser_reserved(3) = 97
+num_init_children = 120           # DBA 운영 권장값 (PgPool 연결 풀링으로 백엔드 100 이하 유지)
 max_pool = 1                     # 단일 DB/단일 계정
 child_life_time = 1680           # 28min
 connection_life_time = 1680      # 28min
@@ -620,7 +620,7 @@ graph LR
 | **구성** | Primary 1 + Secondary 2 | Primary 1 + Secondary 1 + Arbiter 1 |
 | **데이터 복제** | 3중 복제 | 2중 복제 (Arbiter는 데이터 미보관) |
 | **읽기 분산** | Secondary 2노드 활용 | Secondary 1노드만 활용 |
-| **데이터 안전성** | 2노드 장애까지 복구 가능 | 1노드 장애까지 복구 가능 |
+| **데이터 안전성** | 1노드 장애까지 정상 서비스 유지 가능 (2노드 장애 시 쓰기 불가. 데이터 복구만 가능) | 1노드(Secondary) 장애 시 fail-over는 가능하나, 데이터 노드 과반수 미달로 `w:majority` 쓰기 불가 (stall 장애 발생) |
 
 > **PSA 구조 치명적 제약**: PSA 구조에서 단 1대의 Secondary 노드가 다운될 경우, 남은 데이터 노드가 Primary 1대뿐이므로 과반수 합의(Majority Consensus)가 불가능해짐. 이 경우 `w:majority` 설정이 적용된 모든 쓰기 트랜잭션이 영구 정지(Stall)되는 치명적인 장애가 발생함. 따라서 정산, 결제 등 트랜잭션 정합성이 필수적인 도메인에는 **PSA 구성을 절대 금지**하며, 반드시 PSS 구성을 준수해야 함.
 
@@ -628,13 +628,15 @@ graph LR
 
 | 파라미터 | 표준값 | 역할 |
 |:---|:---|:---|
-| **cacheSizeGB** | `0.5 * (RAM - 1)` | WiredTiger 스토리지 엔진이 사용할 내부 캐시의 크기(GB). DB 전용 서버 기준으로 RAM에서 OS 및 기타 프로세스용 1GB를 제외한 50%를 할당함. 이 캐시는 인덱스, 도큐먼트, 압축 해제된 데이터를 메모리에 유지하여 디스크 I/O를 최소화하는 핵심 버퍼임. 과다 설정 시 OS 메모리 부족으로 스와핑이 발생하여 전체 성능이 급감함. 공유 환경(WAS/DB 혼합)에서는 `RAM * 0.25`로 명시적 제한 |
+| **cacheSizeGB** | `0.5 * (RAM - 1)` 단, 32GB+는 하향 조정 | WiredTiger 스토리지 엔진이 사용할 내부 캐시의 크기(GB). DB 전용 서버 기준으로 RAM에서 OS 및 기타 프로세스용 1GB를 제외한 50%를 할당함. 단, 32GB 이상 서버에서는 대량 커넥션 스레드 스택(1MB/커넥션) 및 OS page cache(Oplog 복제, 파일 I/O) 마진 확보를 위해 기본 공식(50%)보다 하향 설정함 (8/16GB: 공식 적용, 32GB: 12GB, 64GB: 24GB). 과다 설정 시 OS 메모리 부족으로 스와핑이 발생하여 전체 성능이 급감함. 공유 환경(WAS/DB 혼합)에서는 `RAM * 0.25`로 명시적 제한 |
 | **replSetName** | `rs0` (환경에 맞게 명명) | Replica Set의 식별자. 클라이언트(Driver)는 이 이름으로 Replica Set에 연결하며, 노드 간 통신 및 선거(Election) 과정에서도 이 이름으로 클러스터를 식별함. 동일 클러스터에 속한 모든 노드가 동일한 `replSetName`을 가져야 함 |
 | **writeConcern** | 서비스 특성에 따라 (아래 표 참조) | 쓰기 연산이 몇 개의 노드에까지 반영되어야 성공으로 간주할지를 결정하는 설정. 데이터 정합성과 쓰기 성능 간의 트레이드오프를 제어함 |
 | **readPreference** | 서비스 특성에 따라 (아래 표 참조) | 클라이언트가 어느 노드(Primary 또는 Secondary)에서 데이터를 읽을지를 결정하는 설정. 읽기 부하 분산과 데이터 최신성 간의 트레이드오프를 제어함 |
 | **Profiling Level** | `1 (slowms: 100)` | 슬로우 쿼리 및 COLLSCAN(컬렉션 스캔)을 감지하기 위한 프로파일링 수준. Level 1은 100ms 이상 소요된 연산만 기록함. COLLSCAN은 인덱스가 없어 전체 도큐먼트를 순회하는 비효율적 쿼리 패턴으로, 프로덕션에서 발생 시 즉시 인덱스 추가가 필요함 |
 | **electionTimeoutMillis** | `10000` (10s, 기본값) | Secondary 노드가 Primary로부터 하트비트 신호를 받지 못했을 때, Primary 장애로 판단하고 새 Primary 선거(Election)를 시작하기까지 대기하는 시간. 너무 짧으면 네트워크 일시 지연에도 불필요한 페일오버가 발생하고, 너무 길면 실제 장애 시 복구가 지연됨 |
 | **defaultMaxTimeMS** | 권장: `30000~60000` | **MongoDB 8.0 신규** 파라미터. 개별 읽기 연산의 기본 시간 제한(ms). 장기 실행 쿼리가 무한정 실행되어 서버 자원을 독점하는 것을 방지함 |
+| **maxIncomingConnections** | RAM별 차등 (1,000~10,000) | MongoDB가 수용할 최대 동시 클라이언트 연결 수. MongoDB는 커넥션당 1개 스레드를 할당하며, Linux 스레드 스택은 기본 1MB이므로 커넥션 수에 비례하여 메모리 소모 (예: 5,000커넥션 ≈ 5GB). 기본값(65536)은 소형 서버에서 OOM 유발 위험이 있으므로 RAM 용량에 따라 명시적 상한 설정이 필수임. WAS 30대 × 100풀 = 3,000이므로, 상용 환경에서는 최소 5,000 이상 권장 |
+| **internalQueryExecMaxBlockingSortBytes** | RAM별 차등 (32~256 MB) | 인덱스가 없는 필드에 대한 블로킹 정렬(Blocking Sort, 인메모리 정렬) 시 세션당 허용하는 최대 메모리 바이트 상한선. PostgreSQL의 `work_mem`과 유사한 개념. 악성 쿼리 1개가 시스템 전체 메모리를 고갈시키지 않도록 격리하되, 대규모 상용 척력(32G~64G)에서는 정상 대용량 쿼리가 제한에 걸려 실패하는 현상을 방지하기 위해 가용 마진 내에서 배수 상향 조정함 |
 
 #### Write Concern / Read Preference 의사결정표
 
@@ -649,16 +651,16 @@ graph LR
 >
 > **MongoDB 8.0 Write Concern 동작 변경**: `w:majority` 설정 시, 8.0부터 majority 노드가 oplog 엔트리를 **write한 시점**에 acknowledgment를 반환함 (기존: oplog **적용 완료** 후 ack). 이로 인해 `w:majority` 쓰기 **성능이 향상**됨. 단, ack 반환 시점과 실제 데이터 적용 시점 간에 미세한 갭이 존재할 수 있으나 정합성 보장에는 영향 없음.
 >
-> **MongoDB 8.0 LDAP 인증 폐지 안내**: MongoDB 8.0부터 LDAP 인증/인가가 **deprecated** 처리됨. 향후 도입을 검토하는 경우 **OIDC(OpenID Connect)** 인증을 대안으로 고려해야 함.
+> **MongoDB 8.0 LDAP 인증 폐지 안내**: MongoDB 8.0부터 Legacy 방식인 **LDAP Authorization using Query Mode**가 **deprecated** 처리됨. 단, 표준 LDAP 통신을 위한 기본 인증 및 표준 그룹 인가 기능은 여전히 정상 지원됨. 향후 인증 체계를 신규 도입하거나 시스템 고도화를 검토하는 경우, 장기적인 버전 업그레이드 시에도 완벽한 보안 호환성을 보장받을 수 있는 **OIDC(OpenID Connect)** 인증 체계를 대안 표준으로 검토해야 함.
 
 #### RAM별 파라미터 매트릭스 (노드당)
 
-| DB 서버 RAM | cacheSizeGB | maxIncomingConnections | 비고 |
-|:---:|:---:|:---:|:---|
-| **8 GB** | 3.5 GB | 65536 | PSS 3노드 각각 동일 적용 |
-| **16 GB** | 7.5 GB | 65536 | 표준 프로덕션 |
-| **32 GB** | 15.5 GB | 65536 | 고성능 |
-| **64 GB** | 31.5 GB | 65536 | 대규모 |
+| DB 서버 RAM | cacheSizeGB | maxIncomingConnections | internalQueryExecMaxBlockingSortBytes | 비고 |
+|:---:|:---:|:---:|:---:|:---|
+| **8 GB** | 3.5 GB | 1,000 | 32 MB | PSS 3노드 각각 동일 적용 |
+| **16 GB** | 7.5 GB | 2,000 | 64 MB | 표준 프로덕션 |
+| **32 GB** | 12.0 GB | 5,000 | 128 MB | 고성능. cacheSizeGB 하향 (OS page cache 마진 확보) |
+| **64 GB** | 24.0 GB | 10,000 | 256 MB | 대규모. cacheSizeGB 하향 (대량 커넥션 + page cache 마진) |
 
 #### 실무 설정 스크립트
 
@@ -672,6 +674,12 @@ storage:
   wiredTiger:
     engineConfig:
       cacheSizeGB: 3.5            # 0.5 * (8 - 1) = 3.5GB
+
+# -------------------------------------------------------
+# Query Settings
+# -------------------------------------------------------
+setParameter:
+  internalQueryExecMaxBlockingSortBytes: 33554432  # 32MB (8GB RAM 기준)
 
 # -------------------------------------------------------
 # Replica Set
@@ -692,7 +700,7 @@ operationProfiling:
 net:
   port: 27017
   bindIp: 0.0.0.0
-  maxIncomingConnections: 65536
+  maxIncomingConnections: 1000    # 8GB RAM 기준 (커넥션당 1MB 스레드 스택)
 
 # -------------------------------------------------------
 # Security (프로덕션 필수)
@@ -738,12 +746,12 @@ db.setProfilingLevel(1, { slowms: 100 })
 
 #### RAM별 파라미터 매트릭스
 
-| DB 서버 RAM | cacheSizeGB | maxIncomingConnections | 비고 |
-|:---:|:---:|:---:|:---|
-| **8 GB** | 3.5 GB | 65536 | 개발/테스트 |
-| **16 GB** | 7.5 GB | 65536 | 개발/테스트 |
-| **32 GB** | 15.5 GB | 65536 | 프로토타입 (RS 전환 계획 필수) |
-| **64 GB** | 31.5 GB | 65536 | 프로토타입 (RS 전환 계획 필수) |
+| DB 서버 RAM | cacheSizeGB | maxIncomingConnections | internalQueryExecMaxBlockingSortBytes | 비고 |
+|:---:|:---:|:---:|:---:|:---|
+| **8 GB** | 3.5 GB | 1,000 | 32 MB | 개발/테스트 |
+| **16 GB** | 7.5 GB | 2,000 | 64 MB | 개발/테스트 |
+| **32 GB** | 12.0 GB | 5,000 | 128 MB | 프로토타입 (RS 전환 계획 필수) |
+| **64 GB** | 24.0 GB | 10,000 | 256 MB | 프로토타입 (RS 전환 계획 필수) |
 
 #### 실무 설정 스크립트
 
@@ -755,10 +763,13 @@ storage:
     engineConfig:
       cacheSizeGB: 3.5            # 0.5 * (8 - 1)
 
+setParameter:
+  internalQueryExecMaxBlockingSortBytes: 33554432  # 32MB (8GB RAM 기준)
+
 net:
   port: 27017
   bindIp: 0.0.0.0
-  maxIncomingConnections: 65536
+  maxIncomingConnections: 1000    # 8GB RAM 기준
 
 systemLog:
   destination: file
@@ -780,8 +791,8 @@ operationProfiling:
 |:---:|:---:|:---:|:---:|:---|
 | **8 GB** | 2 GB | 2 GB | 3.5 GB | 소규모 |
 | **16 GB** | 4 GB | 4 GB | 7.5 GB | 표준 |
-| **32 GB** | 8 GB | 16 GB | 15.5 GB | 고성능 |
-| **64 GB** | 16 GB | 32 GB | 31.5 GB | 대규모 |
+| **32 GB** | 8 GB | 16 GB | 12.0 GB | 고성능 (cacheSizeGB 하향: page cache 마진) |
+| **64 GB** | 16 GB | 32 GB | 24.0 GB | 대규모 (cacheSizeGB 하향: page cache 마진) |
 
 ---
 
@@ -952,21 +963,32 @@ DB max_connections = 100 (DB 서버 설정)
 
 #### PgPool-II 경유 연결 (WAS → PgPool-II → PostgreSQL)
 
-PgPool-II가 중간 계층으로 존재하는 프로덕션 환경에서는 PgPool-II가 DB 연결을 통제하므로, WAS 풀 합산이 `max_connections`를 초과할 수 있음. 단, 다음 조건을 반드시 만족해야 함.
+PgPool-II가 중간 계층으로 존재하는 프로덕션 환경에서는 PgPool-II가 DB 연결을 통제하므로, WAS 풀 합산이 `max_connections`를 초과할 수 있음.
 
 ```
-PgPool-II 공식 제약 (필수):
+PgPool-II 공식 권고 (참고):
   max_pool × num_init_children ≤ (max_connections - superuser_reserved_connections)
-  → 1 × 97 ≤ (100 - 3) = 97 ✓
+  → 공식 준수 시: 1 × 97 ≤ (100 - 3) = 97
+
+DBA 운영 권장 (적용값):
+  num_init_children = 120
+  → 공식 초과(1 × 120 > 97)이나, PgPool-II 연결 풀링(커넥션 캐싱 및 재사용)으로
+     실제 동시 백엔드 연결은 100 이하로 유지됨
+  → 120개 child 프로세스가 동시에 백엔드 연결을 점유하지 않음:
+     유휴 세션은 백엔드 연결을 캐시에서 대기, 활성 쿼리 프로세스만 백엔드 점유
 
 WAS → PgPool 계층:
-  WAS 전체 풀 합산(80~100) > num_init_children(97)
+  WAS 전체 풀 합산(80~100) ≤ num_init_children(120)
   → 초과 클라이언트는 PgPool Listen Queue에서 대기 후 순차 처리
-  → WAS 풀은 최대치를 상한으로 설계한 것이며, 실제 동시 활성 연결은
-     피크 타임에도 97 이하인 것이 일반적임
+  → 피크 타임에도 120 이하인 것이 일반적임
+
+⚠️ 최악 시나리오 (모니터링 필수):
+  120개 child 프로세스가 동시에 백엔드 연결을 요구하는 극단적 상황에서
+  PostgreSQL이 "too many clients already" 반환 + failover 트리거 가능
+  → SHOW POOL_PROCESSES로 피크 타임 활성 백엔드 연결 수 주기적 모니터링 권장
 ```
 
-> **PgPool-II 환경에서의 70% Rule 재해석**: 직접 연결 환경의 70% Ceiling Rule은 PgPool-II 환경에서는 PgPool-II 공식(`max_pool × num_init_children ≤ max_connections - reserved`)으로 대체됨. WAS 풀 합산이 `num_init_children`을 초과하더라도 PgPool Listen Queue가 초과분을 안전하게 흡수함.
+> **PgPool-II 환경에서의 70% Rule 재해석**: 직접 연결 환경의 70% Ceiling Rule은 PgPool-II 환경에서는 PgPool-II의 연결 풀링으로 대체됨. WAS 풀 합산이 `num_init_children`을 초과하더라도 PgPool Listen Queue가 초과분을 안전하게 흡수함.
 
 ### 5.2 팀별 최종 확정 maxPoolSize
 
@@ -987,19 +1009,19 @@ WAS → PgPool 계층:
 | 대상 서비스 | 나이스M (Nice M) | PostgreSQL(via PgPool-II) + MongoDB 운영 |
 | 총 WAS 인스턴스 수 | 4개 (이중화) | WAS 표준 설정 기준 |
 | 전체 WAS 풀 합산 | **80 ~ 100개** | 인스턴스당 20~25 |
-| **PgPool num_init_children** | **97** | `max_connections(100) - superuser_reserved(3) = 97` (PgPool-II 공식 공식 준수) |
+| **PgPool num_init_children** | **120** | DBA 운영 권장값. PgPool 연결 풀링으로 실제 백엔드 동시 연결은 100 이하 유지 |
 | **PgPool max_pool** | **1** | 단일 DB/단일 계정 |
-| PgPool → PG 최대 백엔드 연결 | 97개 | `num_init_children(97) × max_pool(1)` ≤ `max_connections(100) - superuser_reserved(3)` |
-| **PG max_connections** | **100** | OOM 예방 100 고정. PgPool `num_init_children`(97)로 백엔드 연결 제한 |
-| WAS 풀(80~100) > num_init_children(97) | 정상 | 초과 클라이언트는 PgPool Listen Queue에서 대기 후 순차 처리. WAS 풀은 최대치를 상한으로 설계한 것이며, 실제 동시 활성 연결은 피크 타임에도 97 이하인 것이 일반적임 |
+| PgPool → PG 최대 백엔드 연결 | 100개 (이론적 상한) | PgPool 연결 풀링(캐싱/재사용)으로 실제 동시 점유는 100 이하. 120개가 동시 활성화되는 극단적 피크 시 "too many clients" 위험 존재 |
+| **PG max_connections** | **100** | OOM 예방 100 고정 |
+| WAS 풀(80~100) ≤ num_init_children(120) | 정상 | 초과 클라이언트는 PgPool Listen Queue에서 대기 후 순차 처리. 피크 타임에도 120 이하인 것이 일반적임 |
 
 ### 5.4 아키텍처별 커넥션 풀 전략
 
 | 아키텍처 | 커넥션 풀 계층 | WAS 설정 | 중간 계층 | DB 설정 |
 |:---|:---|:---|:---|:---|
 | **PG Standalone** (개발/테스트) | WAS → PG | HikariCP maxPoolSize=15~30 | 없음 | max_conn = 100 고정 |
-| **PG PgPool+SR** (프로덕션) | WAS → PgPool → PG | HikariCP maxPoolSize=20~25 | PgPool num_init_children = max_conn - reserved (97) | max_conn = 100 고정 (공식: max_pool × num_init_children ≤ max_conn - reserved) |
-| **MongoDB RS** (프로덕션) | WAS → RS | maxPoolSize=20~50 (MongoDB Driver) | 없음 | maxIncomingConnections=65536 |
+| **PG PgPool+SR** (프로덕션) | WAS → PgPool → PG | HikariCP maxPoolSize=20~25 | PgPool num_init_children = 120 (DBA 운영 권장, 연결 풀링으로 백엔드 100 이하 유지) | max_conn = 100 고정 |
+| **MongoDB RS** (프로덕션) | WAS → RS | maxPoolSize=20~50 (MongoDB Driver) | 없음 | maxIncomingConnections=RAM별 차등 (1,000~10,000) |
 
 ---
 
@@ -1091,7 +1113,7 @@ WAS → PgPool 계층:
 |:---|:---|:---|
 | `shared_buffers` <= RAM * 0.25 | PostgreSQL 공식 권장 | OOM, 커널 페이지 캐시 부족 |
 | `max_connections` = 100 고정 | OOM 예방 | OOM 발생, DB 서버 다운 |
-| `max_pool × num_init_children` ≤ `max_connections - superuser_reserved_connections` | PgPool-II 공식 공식 준수 | "too many clients already" 오류, failover 트리거 |
+| PgPool `SHOW POOL_PROCESSES` 피크 활성 연결 < 100 | 최악 시나리오 방지 | 120개 동시 활성 시 "too many clients already" + failover 트리거 |
 | `vm.swappiness` = 1 (PostgreSQL 서버) | DB 서버 안정성 | 스와핑 시 쿼리 성능 급감 |
 | `vm.overcommit_memory` = 2 (PostgreSQL 서버) | OOM Killer 방지 | postmaster 강제 종료 → 전체 장애 |
 | `vm.overcommit_ratio` = 90 (PostgreSQL 서버) | overcommit_memory=2 시 커밋 한도 보장 | 기본 50% → "Cannot allocate memory" 장애 |
